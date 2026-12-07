@@ -38,7 +38,7 @@ def print_metrics(name, original, restored):
     print(f'{name}: RMSE={rmse:.2f}, PSNR={psnr:.2f} дБ, SSIM={ssim:.4f}')
 
 # Загрузка исходного изображения
-image_path = 'task2.webp'
+image_path = 'task2.jpg'
 img = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
 if img is None:
     raise FileNotFoundError(f"Не удалось загрузить '{image_path}'")
@@ -142,7 +142,7 @@ def print_metrics(name, original, restored):
     print(f'{name}: RMSE={rmse:.2f}, PSNR={psnr:.2f} дБ, SSIM={ssim:.4f}')
 
 # Загрузка уже зашумленного изображения
-image_path = 'task2.webp'
+image_path = 'task2.jpg'
 img = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
 if img is None:
     raise FileNotFoundError(f"Не удалось загрузить '{image_path}'")
@@ -263,7 +263,7 @@ def print_metrics(name, original, restored):
     print(f'{name}: PSNR={psnr:.2f} дБ, SSIM={ssim:.4f}, RMSE={rmse:.2f}')
 
 # Загрузка исходного изображения
-image_path = 'task2.webp'
+image_path = 'task2.jpg'
 img = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
 if img is None:
     raise FileNotFoundError(f"Не удалось загрузить '{image_path}'")
@@ -391,7 +391,7 @@ def print_metrics(name, original, restored):
     print(f'{name}: PSNR={psnr:.2f} дБ, SSIM={ssim:.4f}, RMSE={rmse:.2f}')
 
 # Загрузка уже зашумленного изображения
-image_path = 'task4.webp'
+image_path = 'task4.jpg'
 img = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
 if img is None:
     raise FileNotFoundError(f"Не удалось загрузить '{image_path}'")
