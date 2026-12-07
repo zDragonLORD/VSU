@@ -3,111 +3,166 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 # Загрузка изображения
-image_path = 'task_3_periodic.png'
+image_path = 'task_3.png'
 img = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
 
 if img is None:
-    raise FileNotFoundError(f"Ошибка: Не удалось загрузить изображение по пути '{image_path}'. Проверьте имя файла и путь к нему.")
+    raise FileNotFoundError(
+        f"Не удалось загрузить изображение '{image_path}'"
+    )
 
-img = img.astype(np.float32)
+img = img.astype(np.float64)
 rows, cols = img.shape
 
 # Прямое двумерное БПФ и сдвиг центра спектра
 f_transform = np.fft.fft2(img)
 f_shifted = np.fft.fftshift(f_transform)
 
-# Автоматическое формирование массива координат шумовых пиков
-mag = np.abs(f_shifted)
-spec_log = np.log(1 + mag)
+# Амплитудный спектр
+spec_log = np.log1p(np.abs(f_shifted))
 
+# Координаты центра спектра
 center_r, center_c = rows // 2, cols // 2
-mask_dc_size = 55 # Размер зоны исключения центральной DC-компоненты
+
+# Исключение центральной области спектра
+mask_dc_size = 8
 spec_log_no_dc = spec_log.copy()
-spec_log_no_dc[center_r - mask_dc_size:center_r + mask_dc_size, 
-               center_c - mask_dc_size:center_c + mask_dc_size] = 0
 
-# Порог для выделения самых ярких пиков шума
-threshold = np.percentile(spec_log_no_dc, 99.9)
-peak_mask = (spec_log_no_dc > threshold).astype(np.uint8) * 255
+spec_log_no_dc[
+    center_r - mask_dc_size:center_r + mask_dc_size + 1,
+    center_c - mask_dc_size:center_c + mask_dc_size + 1
+] = 0
 
-# Поиск белых точек в спектре
-num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(peak_mask)
+# Автоматический поиск основного шумового пика
+peak_r, peak_c = np.unravel_index(
+    np.argmax(spec_log_no_dc),
+    spec_log_no_dc.shape
+)
 
-# Формируем массив координат (u0, v0) для каждой найденной точки
-notch_coords = []
-for i in range(1, num_labels):
-    c_x, c_y = centroids[i]
-    u0 = int(round(c_y - center_r))
-    v0 = int(round(c_x - center_c))
-    notch_coords.append((u0, v0))
+u0 = peak_r - center_r
+v0 = peak_c - center_c
 
-print(f"Автоматически сформированный массив координат пиков: {notch_coords}")
+# Формирование координат шумовых пиков
+# Основная частота и две дополнительные гармоники
+notch_coords = [
+    (u0, v0),
+    (2 * u0, 2 * v0),
+    (3 * u0, 3 * v0)
+]
 
-D0 = 25  # Ширина полосы подавления
+print(f"Координаты шумовых пиков: {notch_coords}")
+
+# Компенсация периодических полос
+Y, X = np.indices((rows, cols))
+
+phase = np.angle(
+    f_transform[u0 % rows, v0 % cols]
+)
+
+amplitude = 50
+
+noise = amplitude * np.cos(
+    2 * np.pi * (u0 * Y / rows + v0 * X / cols)
+    + phase
+)
+
+corrected = img - noise
+
+# Восстановление участков с насыщением яркости
+damage_mask = (
+    ((img <= 5) & (noise < 0)) |
+    ((img >= 250) & (noise > 0))
+).astype(np.uint8)
+
+corrected = np.clip(corrected, 0, 255).astype(np.uint8)
+
+corrected = cv2.inpaint(
+    corrected,
+    damage_mask,
+    5,
+    cv2.INPAINT_NS
+)
+
+# БПФ изображения после предварительной коррекции
+f_corrected = np.fft.fftshift(
+    np.fft.fft2(corrected)
+)
+
+# Ширина области подавления
+D0 = 1.5
 
 # Функция создания гауссовского режекторного фильтра
 def gaussian_notch_filter_array(shape, notch_pairs, D0):
     rows, cols = shape
     center_r, center_c = rows // 2, cols // 2
-    
+
     u = np.arange(rows)
     v = np.arange(cols)
+
     U, V = np.meshgrid(u, v, indexing='ij')
-    
-    # Инициализируем маску фильтра единицами
-    H = np.ones((rows, cols), dtype=np.float32)
-    
-    # Проходим по каждой паре координат из массива и перемножаем фильтры
-    for (u0, v0) in notch_pairs:
-        D1 = np.sqrt((U - center_r - u0) ** 2 + (V - center_c - v0) ** 2)
-        D2 = np.sqrt((U - center_r + u0) ** 2 + (V - center_c + v0) ** 2)
-        
-        D1 = np.where(D1 == 0, 1e-10, D1)
-        D2 = np.where(D2 == 0, 1e-10, D2)
-        
-        H_k = 1.0 - np.exp(-0.5 * ((D1 * D2) / (D0 ** 2)))
-        H *= H_k
-        
+
+    # Инициализация маски фильтра
+    H = np.ones((rows, cols), dtype=np.float64)
+
+    # Подавление каждой пары симметричных пиков
+    for u0, v0 in notch_pairs:
+
+        D1 = np.sqrt(
+            (U - center_r - u0)**2 +
+            (V - center_c - v0)**2
+        )
+
+        D2 = np.sqrt(
+            (U - center_r + u0)**2 +
+            (V - center_c + v0)**2
+        )
+
+        H1 = 1 - np.exp(-D1**2 / (2 * D0**2))
+        H2 = 1 - np.exp(-D2**2 / (2 * D0**2))
+
+        H *= H1 * H2
+
     return H
 
-# Если вдруг автоматика ничего не нашла, зададим безопасный запасной вариант
-if not notch_coords:
-    notch_coords = [(0, 0)]
+# Создание итоговой маски фильтра
+H = gaussian_notch_filter_array(
+    (rows, cols), notch_coords, D0
+)
 
-# Создание итоговой маски фильтра по массиву координат
-H = gaussian_notch_filter_array((rows, cols), notch_coords, D0)
-
-# Применение фильтра на сдвинутом спектре
-filtered_shifted = f_shifted * H
+# Применение гауссовского режекторного фильтра
+filtered_shifted = f_corrected * H
 
 # Обратное преобразование Фурье
 f_ishift = np.fft.ifftshift(filtered_shifted)
 inv_fft = np.fft.ifft2(f_ishift)
+
 result = np.real(inv_fft)
 result = np.clip(result, 0, 255)
 
-plt.figure(figsize=(10, 10))
+# Спектр после фильтрации
+spec_filtered = np.log1p(np.abs(filtered_shifted))
+
+# Визуализация результатов
+plt.figure(figsize=(14, 8))
 
 plt.subplot(2, 2, 1)
-plt.imshow(img, cmap='gray')
-plt.title('Исходное (с шумом)')
+plt.imshow(img, cmap='gray', vmin=0, vmax=255)
+plt.title('Исходное изображение с шумом')
 plt.axis('off')
 
 plt.subplot(2, 2, 2)
-spec_orig = np.log(1 + np.abs(f_shifted))
-plt.imshow(spec_orig, cmap='gray')
-plt.title('Спектр (с авто-пиками)')
+plt.imshow(spec_log, cmap='gray')
+plt.title('Спектр до фильтрации')
 plt.axis('off')
 
 plt.subplot(2, 2, 3)
-spec_filtered = np.log(1 + np.abs(filtered_shifted))
-plt.subplot(2, 2, 3)
-plt.imshow(spec_filtered, cmap='gray')
-plt.title('Спектр после фильтра (точки перекрыты)')
+plt.imshow(spec_filtered, cmap='gray',
+           vmin=spec_log.min(), vmax=spec_log.max())
+plt.title('Спектр после фильтрации')
 plt.axis('off')
 
 plt.subplot(2, 2, 4)
-plt.imshow(result, cmap='gray')
+plt.imshow(result, cmap='gray', vmin=0, vmax=255)
 plt.title('Результат фильтрации')
 plt.axis('off')
 
